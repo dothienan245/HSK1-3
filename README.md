@@ -7,3 +7,5 @@
 **Cấu trúc:** `index.html`, `styles.css`, `app.js`, `sw.js` (offline), `data/` (từ vựng, chữ, văn hóa). Không cần build — sửa file và đẩy lên là xong.
 
 **Ghi công:** thứ tự nét do [Hanzi Writer](https://hanziwriter.org) (MIT) hiển thị, dữ liệu nét từ [Make Me a Hanzi](https://github.com/skishore/makemeahanzi) (Arphic Public License). Hội thoại, giải thích và dịch nghĩa do ứng dụng tự biên soạn.
+
+**Link ứng dụng:** https://dothienan245.github.io/HSK1-3/
