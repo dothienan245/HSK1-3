@@ -34,9 +34,9 @@ const lessonChars=l=>{const s=new Set();l.words.forEach(w=>[...w.hz].forEach(c=>
 
 /* ---------- Lưu trữ ---------- */
 const KEY="hanngu123-v1";
-const DEF={lessons:{},srs:{},writing:{},tones:{r:0,t:0},settings:{py:true,rate:.8,voice:""},created:Date.now()};
+const DEF={lessons:{},srs:{},writing:{},tones:{r:0,t:0},settings:{py:true,speed:1,voice:""},created:Date.now()};
 let S;
-try{S=Object.assign(structuredClone(DEF),JSON.parse(localStorage.getItem(KEY)||"{}"));S.settings=Object.assign({},DEF.settings,S.settings)}catch(e){S=structuredClone(DEF)}
+try{S=Object.assign(structuredClone(DEF),JSON.parse(localStorage.getItem(KEY)||"{}"));S.settings=Object.assign({},DEF.settings,S.settings);if(!(S.settings.speed>=.5))S.settings.speed=1}catch(e){S=structuredClone(DEF)}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast("Không lưu được tiến độ (bộ nhớ trình duyệt bị chặn?)")}updateBadge()};
 
 /* ---------- Ôn tập ngắt quãng (SRS) ---------- */
@@ -51,21 +51,22 @@ function updateBadge(){const n=dueWords().length,b=$("#due-badge");if(!b)return;
 
 /* ---------- Phát âm (Web Speech) ---------- */
 const AUD=window.AUDIO||{};
-const TTS={voice:null,voices:[],cur:null,
-  has(t,py){return !!((py&&AUD[t+"|"+py])||AUD[t])},
-  stop(){if(this.cur){this.cur.pause();this.cur=null}if("speechSynthesis" in window)speechSynthesis.cancel()},
-  play(t,rate,py){const id=(py&&AUD[t+"|"+py])||AUD[t];if(!id)return null;this.stop();
-    const a=new Audio("audio/"+id+".mp3");a.playbackRate=Math.min(1.5,Math.max(.6,(rate||S.settings.rate)/.8));
-    this.cur=a;a.play().catch(()=>{if(this.cur===a){this.cur=null;this.speak(t,rate)}});return a},
-  playList(list){let i=0;const next=()=>{if(i>=list.length)return;const t=list[i++];const a=this.play(t);
-    if(a)a.onended=()=>setTimeout(next,350);else{this.speak(t);const w=setInterval(()=>{if(!speechSynthesis.speaking){clearInterval(w);next()}},300)}};this.stop();next()},
+const TTS={voice:null,voices:[],el:null,
+  player(){if(!this.el){this.el=new Audio();this.el.preload="auto";this.el.preservesPitch=true}return this.el},
   init(){if(!("speechSynthesis" in window))return;const load=()=>{this.voices=speechSynthesis.getVoices().filter(v=>/^zh|cmn/i.test(v.lang));
     this.voice=this.voices.find(v=>v.voiceURI===S.settings.voice)||this.voices.find(v=>/zh[-_]CN/i.test(v.lang))||this.voices[0]||null};
     load();speechSynthesis.onvoiceschanged=load},
+  has(t,py){return !!((py&&AUD[t+"|"+py])||AUD[t])},
+  stop(){const p=this.el;if(p){p.onended=null;p.pause()}if("speechSynthesis" in window)speechSynthesis.cancel()},
+  play(t,rate,py){const id=(py&&AUD[t+"|"+py])||AUD[t];if(!id)return null;this.stop();
+    const p=this.player();p.src="audio/"+id+".mp3";p.playbackRate=rate||S.settings.speed||1;
+    p.play().catch(err=>{if(err&&err.name==="AbortError")return;this.speak(t)});return p},
+  playList(list){let i=0;const next=()=>{if(i>=list.length)return;const t=list[i++];const p=this.play(t);
+    if(p)p.onended=()=>{p.onended=null;setTimeout(next,350)};else{this.speak(t);const w=setInterval(()=>{if(!speechSynthesis.speaking){clearInterval(w);next()}},300)}};this.stop();next()},
   ok(){return Object.keys(AUD).length>0||"speechSynthesis" in window},
-  say(t,rate,py){if(this.play(t,rate,py))return;this.speak(t,rate)},
+  say(t,rate,py){if(this.play(t,rate,py))return;this.speak(t)},
   speak(t,rate){if(!("speechSynthesis" in window)){toast("Chưa có âm thanh cho câu này");return}
-    speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang="zh-CN";if(this.voice)u.voice=this.voice;u.rate=rate||S.settings.rate;speechSynthesis.speak(u)}};
+    speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang="zh-CN";if(this.voice)u.voice=this.voice;u.rate=.85*(S.settings.speed||1);speechSynthesis.speak(u)}};
 TTS.init();
 
 /* ---------- Hanzi Writer (thứ tự nét) ---------- */
@@ -527,7 +528,7 @@ function tones(){
     <div class="quiz-top"><div class="bar"><i style="width:${n/N*100}%"></i></div><span class="small muted">${n+1}/${N}</span></div>
     <div class="q-prompt"><button class="btn primary" id="play" style="font-size:1.2rem;padding:1rem 1.6rem">${ICON.spk} Nghe</button><div class="muted" style="margin-top:.8rem">Âm tiết <b style="font-size:1.3rem;color:var(--ink)">${cur.syl}</b> đọc với thanh nào?</div></div>
     <div class="tone-btns">${[1,2,3,4].map(t=>`<button class="opt" data-t="${t}">${toneMark(cur.syl,t)}<br><small class="muted">thanh ${t}</small></button>`).join("")}</div><p class="center small muted" id="tinfo"></p>`;
-    $("#play").onclick=()=>TTS.say(cur.ch,.75);setTimeout(()=>TTS.say(cur.ch,.75),250);
+    $("#play").onclick=()=>TTS.say(cur.ch);TTS.say(cur.ch);
     $$(".tone-btns .opt").forEach(b=>b.onclick=()=>{const t=+b.dataset.t,ok=t===cur.t;n++;if(ok)r++;S.tones.t++;if(ok)S.tones.r++;save();
       $$(".tone-btns .opt").forEach(x=>{x.disabled=true;if(+x.dataset.t===cur.t)x.classList.add("right")});if(!ok)b.classList.add("wrong");
       $("#tinfo").innerHTML=`<span class="hz" style="font-size:1.6rem">${cur.ch}</span> ${toneMark(cur.syl,cur.t)} · so sánh: ${[...cur.set[1]].map((c,k)=>`<button class="btn sm" data-say="${c}">${toneMark(cur.syl,k+1)}</button>`).join(" ")}<br><button class="btn primary" id="tn" style="margin-top:.8rem">Tiếp →</button>`;
@@ -546,16 +547,16 @@ function settings(){
    isIOS?'<p class="small">Trên iPhone/iPad (Safari): bấm nút Chia sẻ <b>⎙</b> → <b>Thêm vào MH chính</b>.</p>':'<p class="small">Trên Android/Chrome: menu ⋮ → <b>Cài đặt ứng dụng</b> (hoặc <b>Thêm vào màn hình chính</b>). Trên máy tính Chrome/Edge: biểu tượng cài đặt ở cuối thanh địa chỉ.</p>'}</div>
   <div class="card"><h3 style="margin-top:0">Dùng không cần mạng</h3><p class="small">Giao diện, từ điển, bài học đã tự lưu sẵn. Âm thanh (${Object.keys(AUD).length} câu, khoảng ${Math.round(Object.keys(AUD).length*7/1000)} MB) và dữ liệu nét chữ (${levelChars().length} chữ) được tải dần khi dùng; bấm nút dưới để tải trước tất cả.</p>
    <button class="btn" id="pref">Tải toàn bộ để dùng offline</button> <span class="small muted" id="prefi"></span></div>
-  <div class="card"><h3 style="margin-top:0">Phát âm</h3><p class="small">Âm thanh được dựng sẵn và lưu trên web, nghe giống nhau trên mọi thiết bị. Giọng đọc của máy chỉ dùng dự phòng khi thiếu file.</p>
-   <label class="small" style="display:block">Tốc độ: <b id="ratev">${S.settings.rate}</b></label><input type="range" min="0.5" max="1.2" step="0.1" value="${S.settings.rate}" id="rate" style="width:100%">
-   <button class="btn sm" data-say="你好，我叫小明。认识你很高兴！">${ICON.spk} Nghe thử</button>
-   ${TTS.voices.length?`<label class="small" style="display:block;margin-top:.8rem">Giọng dự phòng của máy</label><select id="voice">${TTS.voices.map(v=>`<option value="${esc(v.voiceURI)}" ${TTS.voice===v?"selected":""}>${esc(v.name)} (${esc(v.lang)})</option>`).join("")}</select>`:""}</div>
+  <div class="card"><h3 style="margin-top:0">Phát âm</h3><p class="small">Từ vựng và bài luyện thanh điệu dùng <b>giọng người thật</b>; câu ví dụ, hội thoại và thơ dùng giọng tổng hợp đã hiệu chỉnh theo pinyin. Âm thanh lưu trên web nên nghe giống nhau trên mọi thiết bị.</p>
+   <label class="small" style="display:block">Tốc độ phát: <b id="ratev">${S.settings.speed}×</b></label><input type="range" min="0.6" max="1.2" step="0.1" value="${S.settings.speed}" id="rate" style="width:100%">
+   <p class="small muted" style="margin:.2rem 0 .6rem">1× là tốc độ gốc. Chậm hơn giúp nghe kỹ, nhưng giọng có thể hơi méo.</p>
+   <button class="btn sm" data-say="你好，我叫小明。认识你很高兴！">${ICON.spk} Nghe thử câu</button> <button class="btn sm" data-say="妈">${ICON.spk} Nghe thử từ</button></div>
   <div class="card"><h3 style="margin-top:0">Sao lưu & chuyển máy</h3><p class="small">Tiến độ chỉ lưu trên thiết bị này. Xuất file rồi nhập ở máy khác để chuyển tiến độ.</p>
    <div class="row"><button class="btn" id="exp">⬇ Xuất file sao lưu</button><label class="btn">⬆ Nhập file<input type="file" id="imp" accept=".json,application/json" hidden></label></div>
    <p class="small muted">Đã học ${learned().length} từ · ${Object.keys(S.lessons).length} bài · luyện viết ${Object.keys(S.writing).length} chữ.</p>
    <button class="btn ghost sm" id="reset" style="color:var(--red)">Xóa toàn bộ tiến độ</button></div>
   <div class="card small"><h3 style="margin-top:0">Giới thiệu</h3><p>Hán Ngữ 1-2-3 – ứng dụng học tiếng Trung HSK 1–3 (thang 6 cấp) cho người Việt: 602 từ, 49 bài, 54 mục bên lề. Từ vựng theo danh sách HSK chính thức (HSK 2 có thêm 4 từ xuất hiện trong một số phiên bản danh sách HSK 1); lộ trình bài kết hợp chủ đề của <i>HSK Standard Course</i> và phần phát âm của <i>Giáo trình Hán ngữ</i>. Hội thoại, giải thích và dịch nghĩa do ứng dụng tự biên soạn.</p>
-   <p>Thứ tự nét: <a href="https://hanziwriter.org" target="_blank" rel="noopener">Hanzi Writer</a> (MIT) với dữ liệu từ dự án <a href="https://github.com/skishore/makemeahanzi" target="_blank" rel="noopener">Make Me a Hanzi</a> (Arphic Public License). Âm thanh: tạo sẵn bằng mô hình Matcha-TTS (k2-fsa) huấn luyện trên dữ liệu giọng đọc Biaobei, cách đọc đã được hiệu chỉnh theo pinyin của từng câu; chỉ dùng cho mục đích học tập phi thương mại.</p></div>`;
+   <p>Thứ tự nét: <a href="https://hanziwriter.org" target="_blank" rel="noopener">Hanzi Writer</a> (MIT) với dữ liệu từ dự án <a href="https://github.com/skishore/makemeahanzi" target="_blank" rel="noopener">Make Me a Hanzi</a> (Arphic Public License). Ghi âm người thật: dự án <a href="https://github.com/hugolpz/audio-cmn" target="_blank" rel="noopener">audio-cmn</a> (Hugo Lopez) – giọng Chen Wang (âm tiết) và Yue Tan (từ vựng, Shtooka), giấy phép CC BY-SA; các file đã được cắt khoảng lặng, chuẩn hóa âm lượng và phân phối lại theo CC BY-SA. Câu và hội thoại: giọng tổng hợp Kokoro (k2-fsa/sherpa-onnx), cách đọc hiệu chỉnh theo pinyin của từng câu.</p></div>`;
   $("#inst")&&($("#inst").onclick=async()=>{installEvt.prompt();await installEvt.userChoice;installEvt=null;settings()});
   $("#pref").onclick=async e=>{e.target.disabled=true;
     const urls=[...new Set(Object.values(AUD))].map(id=>"audio/"+id+".mp3").concat([...levelChars(),"永"].map(DATA_URL));let d=0,fail=0;
@@ -564,7 +565,7 @@ function settings(){
     await Promise.all([1,2,3,4,5,6].map(worker));
     $("#prefi").textContent=fail?`Xong, ${fail} tệp lỗi – hãy thử lại khi mạng ổn định.`:"Xong ✓ Đã sẵn sàng dùng offline.";e.target.disabled=false};
   $("#voice")&&($("#voice").onchange=e=>{S.settings.voice=e.target.value;save();TTS.init()});
-  $("#rate")&&($("#rate").oninput=e=>{S.settings.rate=+e.target.value;$("#ratev").textContent=S.settings.rate;save()});
+  $("#rate")&&($("#rate").oninput=e=>{S.settings.speed=+e.target.value;$("#ratev").textContent=S.settings.speed+"×";save()});
   $("#exp").onclick=()=>{const b=new Blob([JSON.stringify(Object.assign({app:"hanngu123",exported:new Date().toISOString()},S))],{type:"application/json"});
     const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=`hanngu123-saoluu-${new Date().toISOString().slice(0,10)}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
   $("#imp").onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const d=JSON.parse(await f.text());if(!d.srs||!d.lessons)throw 0;
@@ -575,5 +576,5 @@ function settings(){
 /* ---------- Khởi động ---------- */
 updateBadge();router();
 if("serviceWorker" in navigator&&location.protocol!=="file:")navigator.serviceWorker.register("sw.js").catch(()=>{});
-window.__app={S,WORDS,LESSONS,search,buildSession};
+window.__app={S,WORDS,LESSONS,search,buildSession,TTS};
 })();
