@@ -1,6 +1,6 @@
 // Service worker: lưu ứng dụng để dùng offline.
-const VERSION = "hanngu123-v1.0.0";
-const SHELL = ["./", "index.html", "styles.css", "app.js", "data/chars.js", "data/hsk1.js", "data/culture.js", "manifest.webmanifest", "icon.svg"];
+const VERSION = "hanngu123-v2.0.0";
+const SHELL = ["./", "index.html", "styles.css", "app.js", "data/chars.js", "data/chars2.js", "data/chars3.js", "data/hsk1.js", "data/hsk2.js", "data/hsk3.js", "data/hsk3-lessons.js", "data/culture.js", "data/culture2.js", "audio/index.js", "manifest.webmanifest", "icon.svg"];
 const CDN = "hanngu123-cdn";
 
 self.addEventListener("install", e => {
@@ -25,6 +25,17 @@ self.addEventListener("fetch", e => {
     return;
   }
   if (url.origin !== location.origin) return;
+  // Âm thanh: không đổi theo thời gian → ưu tiên bộ nhớ đệm, tải một lần.
+  if (url.pathname.includes("/audio/") && url.pathname.endsWith(".mp3")) {
+    e.respondWith(caches.open(CDN).then(async c => {
+      const hit = await c.match(req);
+      if (hit) return hit;
+      const res = await fetch(req);
+      if (res.ok) c.put(req, res.clone());
+      return res;
+    }));
+    return;
+  }
   // Tệp của ứng dụng: lấy từ mạng nếu có (để luôn mới), mất mạng thì dùng bản đã lưu.
   e.respondWith(
     fetch(req).then(res => {

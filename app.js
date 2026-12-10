@@ -14,7 +14,7 @@ const ICON={spk:'<svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path 
   pen:'<svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
   play:'<svg viewBox="0 0 24 24"><path d="M6 4l14 8-14 8z"/></svg>'};
 const TYPES={n:"danh từ",v:"động từ",a:"tính từ",adv:"phó từ",pron:"đại từ",num:"số từ",m:"lượng từ",part:"trợ từ",conj:"liên từ",int:"thán từ",phr:"cụm từ"};
-const spk=t=>`<button class="spk" data-say="${esc(t)}" title="Nghe" aria-label="Nghe phát âm">${ICON.spk}</button>`;
+const spk=(t,py)=>`<button class="spk" data-say="${esc(t)}"${py?` data-py="${esc(py)}"`:""} title="Nghe" aria-label="Nghe phát âm">${ICON.spk}</button>`;
 
 /* ---------- Dữ liệu ---------- */
 const LEVELS=window.LEVELS||{}, CHARS=window.CHARS||{}, CULTURE=window.CULTURE||[];
@@ -22,7 +22,7 @@ const WORDS=[], WMAP={}, LESSONS=[], LMAP={};
 Object.keys(LEVELS).sort().forEach(lv=>{
   lv=+lv;
   LEVELS[lv].words.forEach(r=>{const w={hz:r[0],py:r[1],vi:r[2],type:r[3],lesson:r[4],ex:r[5]||"",exPy:r[6]||"",exVi:r[7]||"",note:r[8]||"",level:lv};
-    w.lid=lv+"-"+w.lesson; WORDS.push(w); WMAP[w.hz]=w;});
+    w.lid=lv+"-"+w.lesson; w.key=WMAP[w.hz]?w.hz+"·"+w.py:w.hz; WORDS.push(w); WMAP[w.key]=w;});
   LEVELS[lv].lessons.forEach(l=>{l.level=lv; l.num=+l.id.split("-")[1]; l.words=WORDS.filter(w=>w.lid===l.id); LESSONS.push(l); LMAP[l.id]=l;});
 });
 const charInfo=c=>{const s=CHARS[c];if(!s)return null;const [hv,rad,expl]=s.split("|");return{hv,rad,expl}};
@@ -50,12 +50,21 @@ const learned=lv=>Object.keys(S.srs).filter(h=>WMAP[h]&&(!lv||WMAP[h].level===lv
 function updateBadge(){const n=dueWords().length,b=$("#due-badge");if(!b)return;b.hidden=!n;b.textContent=n>99?"99+":n}
 
 /* ---------- Phát âm (Web Speech) ---------- */
-const TTS={voice:null,voices:[],
+const AUD=window.AUDIO||{};
+const TTS={voice:null,voices:[],cur:null,
+  has(t,py){return !!((py&&AUD[t+"|"+py])||AUD[t])},
+  stop(){if(this.cur){this.cur.pause();this.cur=null}if("speechSynthesis" in window)speechSynthesis.cancel()},
+  play(t,rate,py){const id=(py&&AUD[t+"|"+py])||AUD[t];if(!id)return null;this.stop();
+    const a=new Audio("audio/"+id+".mp3");a.playbackRate=Math.min(1.5,Math.max(.6,(rate||S.settings.rate)/.8));
+    this.cur=a;a.play().catch(()=>{if(this.cur===a){this.cur=null;this.speak(t,rate)}});return a},
+  playList(list){let i=0;const next=()=>{if(i>=list.length)return;const t=list[i++];const a=this.play(t);
+    if(a)a.onended=()=>setTimeout(next,350);else{this.speak(t);const w=setInterval(()=>{if(!speechSynthesis.speaking){clearInterval(w);next()}},300)}};this.stop();next()},
   init(){if(!("speechSynthesis" in window))return;const load=()=>{this.voices=speechSynthesis.getVoices().filter(v=>/^zh|cmn/i.test(v.lang));
     this.voice=this.voices.find(v=>v.voiceURI===S.settings.voice)||this.voices.find(v=>/zh[-_]CN/i.test(v.lang))||this.voices[0]||null};
     load();speechSynthesis.onvoiceschanged=load},
-  ok(){return "speechSynthesis" in window},
-  say(t,rate){if(!this.ok()){toast("Trình duyệt này không hỗ trợ phát âm");return}
+  ok(){return Object.keys(AUD).length>0||"speechSynthesis" in window},
+  say(t,rate,py){if(this.play(t,rate,py))return;this.speak(t,rate)},
+  speak(t,rate){if(!("speechSynthesis" in window)){toast("Chưa có âm thanh cho câu này");return}
     speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang="zh-CN";if(this.voice)u.voice=this.voice;u.rate=rate||S.settings.rate;speechSynthesis.speak(u)}};
 TTS.init();
 
@@ -87,7 +96,7 @@ function toast(msg,ms=2600){const t=$("#toast");t.textContent=msg;t.hidden=false
 function modal(html,onOpen){$("#modal-body").innerHTML=html;$("#modal").hidden=false;onOpen&&onOpen($("#modal-body"))}
 function closeModal(){$("#modal").hidden=true;$("#modal-body").innerHTML=""}
 document.addEventListener("click",e=>{
-  const s=e.target.closest("[data-say]");if(s){e.preventDefault();TTS.say(s.dataset.say)}
+  const s=e.target.closest("[data-say]");if(s){e.preventDefault();TTS.say(s.dataset.say,null,s.dataset.py)}
   if(e.target.closest("[data-close]")||e.target.id==="modal")closeModal();
 });
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("#modal").hidden)closeModal()});
@@ -115,7 +124,7 @@ let cleanup=null;
 function router(){
   if(cleanup){try{cleanup()}catch(e){}cleanup=null}
   closeModal();$(".feedback")?.remove();
-  if("speechSynthesis" in window)speechSynthesis.cancel();
+  TTS.stop();
   const path=decodeURIComponent(location.hash.replace(/^#/,""))||"/";
   const section=path.split("/")[1]||"home";
   const navKey={"":"home",level:"home",lesson:"home",practice:"home",word:"dict",print:"write",tones:"",settings:""}[section]??section;
@@ -170,10 +179,10 @@ function lesson(id,tab){
       box.innerHTML=`<div class="card wcard">
         <div class="muted small">${i+1} / ${l.words.length} · ${TYPES[w.type]||""}</div>
         <div class="big hz">${esc(w.hz)}</div>
-        <div class="py">${esc(w.py)} ${spk(w.hz)}</div>
+        <div class="py">${esc(w.py)} ${spk(w.hz,w.py)}</div>
         <div class="vi">${esc(w.vi)}</div>
         <div class="hv">HÁN VIỆT: ${esc(hvOf(w.hz))}</div>
-        <div class="row" style="justify-content:center;margin-top:.7rem"><button class="btn sm" id="w-stroke">${ICON.pen} Thứ tự nét</button><a class="btn sm" href="#/word/${encodeURIComponent(w.hz)}">Chi tiết</a></div>
+        <div class="row" style="justify-content:center;margin-top:.7rem"><button class="btn sm" id="w-stroke">${ICON.pen} Thứ tự nét</button><a class="btn sm" href="#/word/${encodeURIComponent(w.key)}">Chi tiết</a></div>
         ${w.ex?`<div class="ex"><div class="zh">${esc(exPlain(w))} ${spk(exPlain(w))}</div><div class="p">${esc(w.exPy)}</div><div class="v">${esc(w.exVi)}</div></div>`:""}
         ${w.note?`<div class="note" style="text-align:left">💡 ${esc(w.note)}</div>`:""}
         ${charBoxes(w.hz)}
@@ -193,7 +202,7 @@ function lesson(id,tab){
     <div class="dlg ${S.settings.py?"":"hide-py"}" id="dlg">${l.dialogue.map(d=>`<div class="line ${d[0]}"><span class="who">${d[0]}</span><div class="bubble"><div class="row" style="flex-wrap:nowrap;align-items:flex-start"><div class="zh" style="flex:1">${esc(d[1])}</div>${spk(d[1])}</div><div class="p toggleable">${esc(d[2])}</div><div class="v">${esc(d[3])}</div></div></div>`).join("")}</div>
     <p class="muted small">Hội thoại do ứng dụng biên soạn, bám theo chủ đề và ngữ pháp của bài.</p>${footer(tab)}`;
     $("#pyt").onchange=e=>{S.settings.py=e.target.checked;save();$("#dlg").classList.toggle("hide-py",!S.settings.py)};
-    $("#playall").onclick=()=>{if(!TTS.ok())return;speechSynthesis.cancel();l.dialogue.forEach(d=>{const u=new SpeechSynthesisUtterance(d[1]);u.lang="zh-CN";if(TTS.voice)u.voice=TTS.voice;u.rate=S.settings.rate;speechSynthesis.speak(u)})};
+    $("#playall").onclick=()=>TTS.playList(l.dialogue.map(d=>d[1]));
   }
   else if(tab==="grammar"){
     box.innerHTML=l.grammar.map(g=>`<div class="card gram"><h3>${esc(g.t)}</h3><p>${esc(g.b)}</p>${(g.ex||[]).map(x=>`<div class="ex"><div class="zh">${esc(x[0])} ${spk(x[0])}</div><div class="p">${esc(x[1])}</div><div class="v">${esc(x[2])}</div></div>`).join("")}</div>`).join("")+footer(tab);
@@ -314,23 +323,23 @@ function runSession(qs,{title,onDone,back}){
   };
   const grade=(ok,answerText,mist)=>{
     const q=queue[i],w=q.w;answered++;
-    if(ok){if(!q.retry)right++}else{wrongW.add(w.hz);if(!q.retry){queue.push(Object.assign({},q,{retry:true,opts:q.opts&&shuffle(q.opts)}));total++}}
+    if(ok){if(!q.retry)right++}else{wrongW.add(w.key);if(!q.retry){queue.push(Object.assign({},q,{retry:true,opts:q.opts&&shuffle(q.opts)}));total++}}
     const ans=q.type==="arrange"?`<div class="hz" style="font-size:1.3rem">${esc(answerText)}</div>`:q.type==="write"?`<span class="hz" style="font-size:1.4rem">${esc(q.ch)}</span> ${mist?`· ${mist} lỗi`:""}`:"";
     const fb=document.createElement("div");fb.className="feedback "+(ok?"ok":"no");
     fb.innerHTML=`<div class="in"><div class="msg"><b>${ok?["Chính xác!","Tuyệt!","Đúng rồi!","Giỏi lắm!"][Math.random()*4|0]:"Chưa đúng"}</b>
-      <div>${ans}<span class="hz" style="font-size:1.25rem">${esc(w.hz)}</span> <span style="color:var(--red)">${esc(w.py)}</span> · ${esc(w.vi)} ${spk(w.hz)}</div>
+      <div>${ans}<span class="hz" style="font-size:1.25rem">${esc(w.hz)}</span> <span style="color:var(--red)">${esc(w.py)}</span> · ${esc(w.vi)} ${spk(w.hz,w.py)}</div>
       ${!ok&&w.note?`<div class="small">💡 ${esc(w.note)}</div>`:""}</div>
       <button class="btn ${ok?"primary":""}" id="fb-next" style="${ok?"":"background:var(--red);color:#fff;border-color:var(--red)"}">Tiếp tục</button></div>`;
     document.body.appendChild(fb);$("#fb-next").focus({preventScroll:true});
     $("#fb-next").onclick=()=>{i++;show()};
   };
   const finish=()=>{
-    const words=[...new Set(qs.map(q=>q.w.hz))];
+    const words=[...new Set(qs.map(q=>q.w.key))];
     const firstTotal=qs.length-skipped, acc=Math.round(right/Math.max(firstTotal,1)*100);
     onDone&&onDone({words,wrong:wrongW,acc});save();
     view.innerHTML=`<div class="card center" style="margin-top:1rem"><div class="hz" style="font-size:3.4rem;color:var(--red)">${acc>=90?"太棒了":acc>=70?"很好":"加油"}</div>
       <p class="muted">${acc>=90?"Tuyệt vời!":acc>=70?"Rất tốt!":"Cố lên!"}</p><h2>Độ chính xác lần đầu: ${acc}%</h2>
-      ${wrongW.size?`<p>Từ cần chú ý: ${[...wrongW].map(h=>`<a class="hz" style="font-size:1.3rem" href="#/word/${encodeURIComponent(h)}">${esc(h)}</a>`).join(" · ")}</p>`:"<p>Không sai câu nào!</p>"}
+      ${wrongW.size?`<p>Từ cần chú ý: ${[...wrongW].map(h=>`<a class="hz" style="font-size:1.3rem" href="#/word/${encodeURIComponent(h)}">${esc(WMAP[h].hz)}</a>`).join(" · ")}</p>`:"<p>Không sai câu nào!</p>"}
       <p class="small muted">Các từ đã được đưa vào lịch ôn tập ngắt quãng.</p>
       <div class="row" style="justify-content:center"><a class="btn" href="${back}">Quay lại</a><a class="btn primary" href="#/review">Ôn tập</a></div></div>`;
   };
@@ -386,7 +395,7 @@ function dict(){
   <div class="card list" id="res"></div><p class="small muted">Từ điển gồm toàn bộ từ vựng HSK đã có trong ứng dụng (hiện có ${WORDS.length} từ). Tìm được bằng tiếng Việt không dấu.</p>`;
   let lv=0;
   const run=()=>{lastQ=$("#q").value;let r=lastQ.trim()?search(lastQ):WORDS;if(lv)r=r.filter(w=>w.level===lv);
-    $("#res").innerHTML=r.length?r.slice(0,150).map(w=>`<a class="res" href="#/word/${encodeURIComponent(w.hz)}"><span class="h">${esc(w.hz)}</span><span class="i"><span class="p">${esc(w.py)}</span> <span class="chip">HSK ${w.level}</span><br>${esc(w.vi)}</span></a>`).join(""):'<div class="empty">Không tìm thấy. Thử gõ không dấu hoặc từ ngắn hơn.</div>'};
+    $("#res").innerHTML=r.length?r.slice(0,150).map(w=>`<a class="res" href="#/word/${encodeURIComponent(w.key)}"><span class="h">${esc(w.hz)}</span><span class="i"><span class="p">${esc(w.py)}</span> <span class="chip">HSK ${w.level}</span><br>${esc(w.vi)}</span></a>`).join(""):'<div class="empty">Không tìm thấy. Thử gõ không dấu hoặc từ ngắn hơn.</div>'};
   $("#q").oninput=run;$$("#lvf .tab").forEach(b=>b.onclick=()=>{lv=+b.dataset.l;$$("#lvf .tab").forEach(x=>x.classList.toggle("on",x===b));run()});
   run();if(matchMedia("(min-width:700px)").matches)$("#q").focus();
 }
@@ -395,11 +404,12 @@ function wordPage(hz){
   if(!w){if([...hz].length===1&&isHan(hz)){location.hash="#/write/"+encodeURIComponent(hz);return}view.innerHTML='<div class="empty">Không có từ này.</div>';return}
   const l=LMAP[w.lid];
   const related=WORDS.filter(x=>x!==w&&[...w.hz].some(c=>isHan(c)&&x.hz.includes(c))).slice(0,12);
-  const moreEx=WORDS.filter(x=>x!==w&&x.ex.split(" ").includes(w.hz)).slice(0,3);
-  const dl=l&&l.dialogue?l.dialogue.filter(d=>d[1].includes(w.hz)).slice(0,2):[];
-  const inSrs=S.srs[hz];
+  const poly=WORDS.filter(x=>x.hz===w.hz).length>1;
+  const moreEx=poly?[]:WORDS.filter(x=>x!==w&&x.ex.split(" ").includes(w.hz)).slice(0,3);
+  const dl=!poly&&l&&l.dialogue?l.dialogue.filter(d=>d[1].includes(w.hz)).slice(0,2):[];
+  const inSrs=S.srs[w.key];hz=w.key;
   view.innerHTML=`<button class="btn ghost sm" onclick="history.back()">← Quay lại</button>
-  <div class="card wcard"><div class="big hz">${esc(w.hz)}</div><div class="py">${esc(w.py)} ${spk(w.hz)}</div><div class="vi">${esc(w.vi)}</div>
+  <div class="card wcard"><div class="big hz">${esc(w.hz)}</div><div class="py">${esc(w.py)} ${spk(w.hz,w.py)}</div><div class="vi">${esc(w.vi)}</div>
    <div class="hv">HÁN VIỆT: ${esc(hvOf(w.hz))}</div>
    <div class="row" style="justify-content:center;margin-top:.5rem"><span class="chip red">HSK ${w.level}</span><span class="chip">${TYPES[w.type]||""}</span>${l?`<a class="chip gold" href="#/lesson/${l.id}">Bài ${l.num}: ${esc(l.title)}</a>`:""}${inSrs?`<span class="chip green">Đang ôn · mức ${inSrs.b}</span>`:""}</div>
    <div class="row" style="justify-content:center;margin-top:.8rem"><button class="btn sm" id="ws">${ICON.pen} Thứ tự nét</button>${inSrs?"":'<button class="btn sm" id="addsrs">+ Thêm vào ôn tập</button>'}</div>
@@ -408,7 +418,7 @@ function wordPage(hz){
   <h2>Ví dụ</h2>${[w,...moreEx].filter(x=>x.ex).map(x=>`<div class="ex card"><div class="zh">${esc(exPlain(x))} ${spk(exPlain(x))}</div><div class="p">${esc(x.exPy)}</div><div class="v">${esc(x.exVi)}</div></div>`).join("")}
   ${dl.map(d=>`<div class="ex card"><div class="zh">${esc(d[1])} ${spk(d[1])}</div><div class="p">${esc(d[2])}</div><div class="v">${esc(d[3])}</div></div>`).join("")}
   <h2>Phân tích chữ</h2>${charBoxes(w.hz)}
-  ${related.length?`<h2>Từ liên quan</h2><div class="row">${related.map(x=>`<a class="btn sm" href="#/word/${encodeURIComponent(x.hz)}"><span class="hz" style="font-size:1.15rem">${esc(x.hz)}</span> <span class="muted small">${esc(x.vi.split(/[,;]/)[0])}</span></a>`).join("")}</div>`:""}`;
+  ${related.length?`<h2>Từ liên quan</h2><div class="row">${related.map(x=>`<a class="btn sm" href="#/word/${encodeURIComponent(x.key)}"><span class="hz" style="font-size:1.15rem">${esc(x.hz)}</span> <span class="muted small">${esc(x.vi.split(/[,;]/)[0])}</span></a>`).join("")}</div>`:""}`;
   $("#ws").onclick=()=>strokeModal(w.hz);
   $("#addsrs")&&($("#addsrs").onclick=()=>{srsAdd(hz);S.srs[hz].d=today();save();toast("Đã thêm vào lịch ôn hôm nay");wordPage(hz)});
 }
@@ -435,7 +445,7 @@ function writeChar(ch){
   <div class="steps"><span class="step" data-s="0">① Quan sát</span><span class="step" data-s="1">② Tô theo mẫu</span><span class="step" data-s="2">③ Viết nhớ</span></div>
   <div id="wb"></div><p class="center small" id="winfo"></p>
   <div class="row" style="justify-content:center" id="wbtn"></div>
-  ${words.length?`<h2>Từ có chữ ${ch}</h2><div class="row">${words.map(w=>`<a class="btn sm" href="#/word/${encodeURIComponent(w.hz)}"><span class="hz" style="font-size:1.15rem">${esc(w.hz)}</span> <span class="small muted">${esc(w.py)}</span></a>`).join("")}</div>`:""}`;
+  ${words.length?`<h2>Từ có chữ ${ch}</h2><div class="row">${words.map(w=>`<a class="btn sm" href="#/word/${encodeURIComponent(w.key)}"><span class="hz" style="font-size:1.15rem">${esc(w.hz)}</span> <span class="small muted">${esc(w.py)}</span></a>`).join("")}</div>`:""}`;
   const size=Math.min(320,innerWidth-40);
   const go=async s=>{step=s;
     $$(".step").forEach(x=>{const k=+x.dataset.s;x.className="step"+(k===s?" on":k<s?" done":"")});
@@ -502,7 +512,7 @@ function cultureItem(id){const c=CULTURE.find(x=>x.id===id);if(!c){location.hash
   view.innerHTML=`<a class="btn ghost sm" href="#/culture">← Bên lề</a>${cultureHtml(c)}<div class="row" style="justify-content:flex-end;margin-top:.8rem"><a class="btn" href="#/culture/${nx.id}">${esc(nx.title)} →</a></div>`}
 
 /* ---------- Luyện nghe thanh điệu ---------- */
-const TONESETS=[["ma","妈麻马骂"],["ba","八拔把爸"],["yi","衣姨椅意"],["shi","诗十使是"],["wu","屋无五雾"],["tang","汤糖躺烫"],["guo","锅国果过"],["tong","通同桶痛"],["fu","夫福府父"],["qi","七骑起气"],["xi","西习洗细"],["shu","书熟鼠树"],["zhu","猪竹主住"],["ji","鸡急几记"],["mao","猫毛卯帽"],["di","低笛底地"],["bi","逼鼻笔必"],["ying","英迎影硬"],["wan","弯完晚万"],["xian","先咸显现"],["tian","天田舔掭"],["hao","蒿豪好号"]];
+const TONESETS=[["ma","妈麻马骂"],["ba","八拔把爸"],["yi","衣姨椅意"],["shi","诗十使是"],["wu","屋无五雾"],["tang","汤糖躺烫"],["guo","锅国果过"],["tong","通同桶痛"],["fu","夫福府父"],["qi","七骑起气"],["xi","西习洗细"],["shu","书熟鼠树"],["zhu","猪竹主住"],["ji","鸡急几记"],["mao","猫毛卯帽"],["di","低笛底弟"],["bi","逼鼻笔必"],["ying","英迎影硬"],["wan","弯完晚万"],["xian","先咸显现"],["tian","天田舔掭"],["hao","蒿豪好号"]];
 function toneMark(s,t){const M={a:"āáǎà",o:"ōóǒò",e:"ēéěè",i:"īíǐì",u:"ūúǔù",ü:"ǖǘǚǜ"};s=s.replace("v","ü");let k=-1;
   if(s.includes("a"))k=s.indexOf("a");else if(s.includes("e"))k=s.indexOf("e");else if(s.includes("ou"))k=s.indexOf("o");
   else for(let j=s.length-1;j>=0;j--)if("aoeiuü".includes(s[j])){k=j;break}
@@ -534,22 +544,25 @@ function settings(){
   <div class="card"><h3 style="margin-top:0">Cài ứng dụng lên thiết bị</h3>
    ${matchMedia("(display-mode: standalone)").matches?'<p class="muted">Bạn đang dùng bản đã cài. ✓</p>':installEvt?'<button class="btn primary" id="inst">Cài đặt ngay</button>':
    isIOS?'<p class="small">Trên iPhone/iPad (Safari): bấm nút Chia sẻ <b>⎙</b> → <b>Thêm vào MH chính</b>.</p>':'<p class="small">Trên Android/Chrome: menu ⋮ → <b>Cài đặt ứng dụng</b> (hoặc <b>Thêm vào màn hình chính</b>). Trên máy tính Chrome/Edge: biểu tượng cài đặt ở cuối thanh địa chỉ.</p>'}</div>
-  <div class="card"><h3 style="margin-top:0">Dùng không cần mạng</h3><p class="small">Giao diện, từ điển, bài học đã tự lưu sẵn. Riêng dữ liệu nét chữ (~${levelChars().length} chữ) được tải khi dùng; bấm nút dưới để tải trước tất cả.</p>
-   <button class="btn" id="pref">Tải dữ liệu nét chữ</button> <span class="small muted" id="prefi"></span></div>
-  <div class="card"><h3 style="margin-top:0">Phát âm</h3>
-   ${TTS.ok()?`<label class="small">Giọng đọc tiếng Trung</label><select id="voice">${TTS.voices.length?TTS.voices.map(v=>`<option value="${esc(v.voiceURI)}" ${TTS.voice===v?"selected":""}>${esc(v.name)} (${esc(v.lang)})</option>`).join(""):'<option value="">Mặc định của hệ thống</option>'}</select>
-   <label class="small" style="display:block;margin-top:.7rem">Tốc độ: <b id="ratev">${S.settings.rate}</b></label><input type="range" min="0.5" max="1.2" step="0.1" value="${S.settings.rate}" id="rate" style="width:100%">
+  <div class="card"><h3 style="margin-top:0">Dùng không cần mạng</h3><p class="small">Giao diện, từ điển, bài học đã tự lưu sẵn. Âm thanh (${Object.keys(AUD).length} câu, khoảng ${Math.round(Object.keys(AUD).length*7/1000)} MB) và dữ liệu nét chữ (${levelChars().length} chữ) được tải dần khi dùng; bấm nút dưới để tải trước tất cả.</p>
+   <button class="btn" id="pref">Tải toàn bộ để dùng offline</button> <span class="small muted" id="prefi"></span></div>
+  <div class="card"><h3 style="margin-top:0">Phát âm</h3><p class="small">Âm thanh được dựng sẵn và lưu trên web, nghe giống nhau trên mọi thiết bị. Giọng đọc của máy chỉ dùng dự phòng khi thiếu file.</p>
+   <label class="small" style="display:block">Tốc độ: <b id="ratev">${S.settings.rate}</b></label><input type="range" min="0.5" max="1.2" step="0.1" value="${S.settings.rate}" id="rate" style="width:100%">
    <button class="btn sm" data-say="你好，我叫小明。认识你很高兴！">${ICON.spk} Nghe thử</button>
-   ${TTS.voices.length?"":'<p class="note small">Không tìm thấy giọng tiếng Trung trên máy. Windows: Cài đặt → Thời gian & ngôn ngữ → Giọng nói → thêm Tiếng Trung (giản thể). Android: Cài đặt → Chuyển văn bản thành giọng nói → Google → tải dữ liệu tiếng Trung.</p>'}`:'<p class="muted">Trình duyệt không hỗ trợ.</p>'}</div>
+   ${TTS.voices.length?`<label class="small" style="display:block;margin-top:.8rem">Giọng dự phòng của máy</label><select id="voice">${TTS.voices.map(v=>`<option value="${esc(v.voiceURI)}" ${TTS.voice===v?"selected":""}>${esc(v.name)} (${esc(v.lang)})</option>`).join("")}</select>`:""}</div>
   <div class="card"><h3 style="margin-top:0">Sao lưu & chuyển máy</h3><p class="small">Tiến độ chỉ lưu trên thiết bị này. Xuất file rồi nhập ở máy khác để chuyển tiến độ.</p>
    <div class="row"><button class="btn" id="exp">⬇ Xuất file sao lưu</button><label class="btn">⬆ Nhập file<input type="file" id="imp" accept=".json,application/json" hidden></label></div>
    <p class="small muted">Đã học ${learned().length} từ · ${Object.keys(S.lessons).length} bài · luyện viết ${Object.keys(S.writing).length} chữ.</p>
    <button class="btn ghost sm" id="reset" style="color:var(--red)">Xóa toàn bộ tiến độ</button></div>
-  <div class="card small"><h3 style="margin-top:0">Giới thiệu</h3><p>Hán Ngữ 1-2-3 – ứng dụng học tiếng Trung HSK 1–3 (thang 6 cấp) cho người Việt. Từ vựng theo danh sách HSK chính thức; lộ trình bài kết hợp chủ đề của <i>HSK Standard Course</i> và phần phát âm của <i>Giáo trình Hán ngữ</i>. Hội thoại, giải thích và dịch nghĩa do ứng dụng tự biên soạn.</p>
-   <p>Thứ tự nét: <a href="https://hanziwriter.org" target="_blank" rel="noopener">Hanzi Writer</a> (MIT) với dữ liệu từ dự án <a href="https://github.com/skishore/makemeahanzi" target="_blank" rel="noopener">Make Me a Hanzi</a> (Arphic Public License). Phát âm: giọng đọc có sẵn của thiết bị.</p></div>`;
+  <div class="card small"><h3 style="margin-top:0">Giới thiệu</h3><p>Hán Ngữ 1-2-3 – ứng dụng học tiếng Trung HSK 1–3 (thang 6 cấp) cho người Việt: 602 từ, 49 bài, 54 mục bên lề. Từ vựng theo danh sách HSK chính thức (HSK 2 có thêm 4 từ xuất hiện trong một số phiên bản danh sách HSK 1); lộ trình bài kết hợp chủ đề của <i>HSK Standard Course</i> và phần phát âm của <i>Giáo trình Hán ngữ</i>. Hội thoại, giải thích và dịch nghĩa do ứng dụng tự biên soạn.</p>
+   <p>Thứ tự nét: <a href="https://hanziwriter.org" target="_blank" rel="noopener">Hanzi Writer</a> (MIT) với dữ liệu từ dự án <a href="https://github.com/skishore/makemeahanzi" target="_blank" rel="noopener">Make Me a Hanzi</a> (Arphic Public License). Âm thanh: tạo sẵn bằng mô hình Matcha-TTS (k2-fsa) huấn luyện trên dữ liệu giọng đọc Biaobei, cách đọc đã được hiệu chỉnh theo pinyin của từng câu; chỉ dùng cho mục đích học tập phi thương mại.</p></div>`;
   $("#inst")&&($("#inst").onclick=async()=>{installEvt.prompt();await installEvt.userChoice;installEvt=null;settings()});
-  $("#pref").onclick=async e=>{e.target.disabled=true;const cs=[...levelChars(),"永"];await prefetchChars(cs,(d,n)=>$("#prefi").textContent=`${d}/${n}`);
-    try{await loadHW()}catch(x){}$("#prefi").textContent="Xong ✓ (cần mạng trong lúc tải)";e.target.disabled=false};
+  $("#pref").onclick=async e=>{e.target.disabled=true;
+    const urls=[...new Set(Object.values(AUD))].map(id=>"audio/"+id+".mp3").concat([...levelChars(),"永"].map(DATA_URL));let d=0,fail=0;
+    try{await loadHW()}catch(x){}
+    const worker=async()=>{while(urls.length){const u=urls.pop();try{const r=await fetch(u);if(!r.ok)fail++}catch(x){fail++}d++;if(d%20===0)$("#prefi").textContent=`${d} tệp…`}};
+    await Promise.all([1,2,3,4,5,6].map(worker));
+    $("#prefi").textContent=fail?`Xong, ${fail} tệp lỗi – hãy thử lại khi mạng ổn định.`:"Xong ✓ Đã sẵn sàng dùng offline.";e.target.disabled=false};
   $("#voice")&&($("#voice").onchange=e=>{S.settings.voice=e.target.value;save();TTS.init()});
   $("#rate")&&($("#rate").oninput=e=>{S.settings.rate=+e.target.value;$("#ratev").textContent=S.settings.rate;save()});
   $("#exp").onclick=()=>{const b=new Blob([JSON.stringify(Object.assign({app:"hanngu123",exported:new Date().toISOString()},S))],{type:"application/json"});
